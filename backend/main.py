@@ -1,19 +1,42 @@
 """
 ChainGuard SCM — Standalone FastAPI Backend
-Runs on http://localhost:8000
+Runs on http://localhost:5005
 """
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-import hashlib, json, time, random, math
+import hashlib, json, time, random, math, os
+from datetime import datetime, timedelta
 from collections import deque
 import numpy as np
+from pymongo import MongoClient
+import bcrypt
+from jose import jwt
 
 app = FastAPI(title="ChainGuard SCM API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
+
+# ══════════════════════════════════════════════════════════════
+# AUTH + MONGODB
+# ══════════════════════════════════════════════════════════════
+
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://127.0.0.1:27017/bc")
+JWT_SECRET = os.getenv("JWT_SECRET", "dev-secret-change-me")
+JWT_ALG = "HS256"
+TOKEN_TTL_MIN = int(os.getenv("TOKEN_TTL_MIN", "1440"))
+ADMIN_SIGNUP_CODE = os.getenv("ADMIN_SIGNUP_CODE", "admin-secret")
+
+_mongo_client = MongoClient(MONGO_URI)
+try:
+    _mongo_db = _mongo_client.get_default_database()
+except Exception:
+    _mongo_db = _mongo_client["bc"]
+_users = _mongo_db["users"]
+
+# bcrypt is used directly without _pwd_context
 
 
 # ══════════════════════════════════════════════════════════════
@@ -257,6 +280,41 @@ def _calc_kpis() -> dict:
     }
 
 
+def _consensus_accept(min_ratio: float = 0.6) -> tuple[bool, float]:
+    if not _nodes:
+        return True, 1.0
+    total_weight = sum(n.weight() for n in _nodes.values())
+    active_nodes = [n for n in _nodes.values() if n.status == "active"]
+    if not active_nodes:
+        return False, 0.0
+    active_weight = sum(n.weight() for n in active_nodes)
+    ratio = active_weight / max(total_weight, 1e-9)
+    return ratio >= min_ratio, round(ratio, 4)
+
+
+# ══════════════════════════════════════════════════════════════
+# AUTH HELPERS
+# ══════════════════════════════════════════════════════════════
+
+def _hash_password(pw: str) -> str:
+    pw_bytes = pw.encode("utf-8")
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(pw_bytes, salt).decode("utf-8")
+
+def _verify_password(pw: str, hashed: str) -> bool:
+    pw_bytes = pw.encode("utf-8")
+    hashed_bytes = hashed.encode("utf-8")
+    return bcrypt.checkpw(pw_bytes, hashed_bytes)
+
+def _create_token(email: str, role: str) -> str:
+    exp = datetime.utcnow() + timedelta(minutes=TOKEN_TTL_MIN)
+    payload = {"sub": email, "role": role, "exp": exp}
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALG)
+
+def _ts() -> float:
+    return round(time.time(), 3)
+
+
 # ══════════════════════════════════════════════════════════════
 # REST API Endpoints
 # ══════════════════════════════════════════════════════════════
@@ -264,6 +322,53 @@ def _calc_kpis() -> dict:
 @app.get("/")
 def root():
     return {"status": "ChainGuard SCM API running", "docs": "/docs"}
+
+
+class SignupRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+    role: str = "user"
+    admin_code: str = ""
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+@app.post("/api/auth/signup")
+def signup(req: SignupRequest):
+    email = req.email.strip().lower()
+    if req.role not in ("user", "admin", "supplier"):
+        raise HTTPException(400, "role must be 'user', 'admin', or 'supplier'")
+    if req.role == "admin" and req.admin_code != ADMIN_SIGNUP_CODE:
+        raise HTTPException(403, "Invalid admin signup code")
+    if _users.find_one({"email": email}):
+        raise HTTPException(409, "Email already registered")
+
+    user_doc = {
+        "name": req.name.strip(),
+        "email": email,
+        "password": _hash_password(req.password),
+        "role": req.role,
+        "created_at": _ts(),
+    }
+    _users.insert_one(user_doc)
+
+    token = _create_token(email, req.role)
+    return {"token": token, "role": req.role, "email": email}
+
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest):
+    email = req.email.strip().lower()
+    user = _users.find_one({"email": email})
+    if not user or not _verify_password(req.password, user.get("password", "")):
+        raise HTTPException(401, "Invalid credentials")
+
+    token = _create_token(email, user.get("role", "user"))
+    return {"token": token, "role": user.get("role", "user"), "email": email}
 
 
 @app.get("/api/kpis")
@@ -406,10 +511,16 @@ def reset_network():
 
 @app.post("/api/add-transaction")
 def add_transaction(payload: dict):
-    block = _chain.add_block([{**payload, "timestamp": time.time()}])
+    consensus_ok, ratio = _consensus_accept()
+    if not consensus_ok:
+        raise HTTPException(409, "Consensus rejected the transaction")
+    block = _chain.add_block([
+        {**payload, "timestamp": time.time(), "consensus_ratio": ratio}
+    ])
     return {
         "block_index": block.index,
         "hash":        block.hash,
+        "consensus_ratio": ratio,
         "message":     "Transaction recorded on chain",
     }
 
@@ -423,10 +534,14 @@ def add_transaction(payload: dict):
 import uuid as _uuid
 
 def _new_id(): return str(_uuid.uuid4())[:8].upper()
-def _ts(): return round(time.time(), 3)
 
 def _record(event_type: str, payload: dict) -> str:
-    block = _chain.add_block([{"type": event_type, **payload, "timestamp": _ts()}])
+    consensus_ok, ratio = _consensus_accept()
+    if not consensus_ok:
+        raise HTTPException(409, "Consensus rejected the block")
+    block = _chain.add_block([
+        {"type": event_type, **payload, "timestamp": _ts(), "consensus_ratio": ratio}
+    ])
     return block.hash
 
 
@@ -710,11 +825,11 @@ def seed_supply_chain():
 
     # Products
     prods = [
-        ProductIn(name="Organic Cotton Fabric", sku="FAB-001", category="Raw Material", unit="kg"),
-        ProductIn(name="Electronic PCB v2",     sku="PCB-002", category="Component",    unit="unit"),
-        ProductIn(name="Lithium Battery Pack",  sku="BAT-003", category="Component",    unit="unit"),
-        ProductIn(name="Steel Casing 4mm",      sku="STL-004", category="Raw Material", unit="kg"),
-        ProductIn(name="Packaged Device v3",    sku="DEV-005", category="Finished Good", unit="unit"),
+        ProductIn(name="Comirnaty COVID-19 Vaccine", sku="VAC-COV-01", category="Vaccine (Cold-chain)", unit="vial", description="Temperature-sensitive mRNA vaccine. Store at -90°C to -60°C."),
+        ProductIn(name="Insulin Glargine 100 U/mL",   sku="INS-GLA-02", category="Hormone (Temp-sensitive)", unit="pen", description="Long-acting basal insulin. Store at 2°C to 8°C."),
+        ProductIn(name="Amoxicillin 500mg",          sku="ANT-AMX-03", category="Antibiotic", unit="box", description="Broad-spectrum penicillin antibiotic for bacterial infections."),
+        ProductIn(name="Lipitor (Atorvastatin) 20mg", sku="CRD-LIP-04", category="Cardiovascular", unit="pack", description="Statin medication used to prevent cardiovascular disease."),
+        ProductIn(name="Paracetamol 650mg",          sku="ANL-PAR-05", category="Analgesic", unit="box", description="Common analgesic and antipyretic medication for pain/fever."),
     ]
     pids = []
     for p in prods:
@@ -723,9 +838,9 @@ def seed_supply_chain():
 
     # Suppliers
     sups = [
-        SupplierIn(name="GreenThread Co.",    location="Bangalore, IN",    contact="green@thread.com"),
-        SupplierIn(name="NanoCircuits Ltd.",  location="Shenzhen, CN",     contact="nano@circuits.cn"),
-        SupplierIn(name="PowerCell GmbH",     location="Munich, DE",       contact="power@cell.de"),
+        SupplierIn(name="Pfizer Global Supply",    location="New York, US",       contact="supply@pfizer.com"),
+        SupplierIn(name="Novo Nordisk Logistics",  location="Copenhagen, DK",     contact="logistics@novonordisk.com"),
+        SupplierIn(name="Biocon Pharmaceuticals",  location="Bangalore, IN",      contact="sales@biocon.com"),
     ]
     sids = []
     for s in sups:
@@ -734,38 +849,63 @@ def seed_supply_chain():
 
     # Purchase Orders
     o1 = create_order(OrderIn(supplier_id=sids[0], items=[
-        OrderItemIn(product_id=pids[0], qty=500, unit_price=2.5),
-    ]))
+        OrderItemIn(product_id=pids[0], qty=500, unit_price=25.00),
+    ], notes="Store in ultra-low temperature freezer immediately upon arrival."))
     o2 = create_order(OrderIn(supplier_id=sids[1], items=[
-        OrderItemIn(product_id=pids[1], qty=200, unit_price=12.0),
-        OrderItemIn(product_id=pids[2], qty=200, unit_price=8.5),
-    ]))
+        OrderItemIn(product_id=pids[1], qty=200, unit_price=15.50),
+        OrderItemIn(product_id=pids[2], qty=150, unit_price=8.00),
+    ], notes="Insulin requires cold-chain shipping (2-8°C)."))
 
     # Approve + dispatch
-    update_order_status(o1["id"], StatusUpdate(status="approved", note="Auto-approved"))
-    update_order_status(o2["id"], StatusUpdate(status="approved", note="Auto-approved"))
+    update_order_status(o1["id"], StatusUpdate(status="approved", note="Auto-approved by system"))
+    update_order_status(o2["id"], StatusUpdate(status="approved", note="Auto-approved by system"))
 
     # Shipments
-    s1 = create_shipment(ShipmentIn(order_id=o1["id"], origin="Bangalore", destination="Mumbai Warehouse", carrier="BlueDart"))
-    add_checkpoint(s1["id"], CheckpointIn(location="Chennai Hub", status="in_transit", note="Cleared customs"))
-    add_checkpoint(s1["id"], CheckpointIn(location="Mumbai Warehouse", status="delivered", note="All items verified"))
+    s1 = create_shipment(ShipmentIn(order_id=o1["id"], origin="New York, US", destination="Munich Logistics Hub", carrier="BioFreight Express"))
+    add_checkpoint(s1["id"], CheckpointIn(location="JFK Airport Cargo", status="in_transit", note="Temp logged at -74°C, cargo loaded"))
+    add_checkpoint(s1["id"], CheckpointIn(location="Munich Logistics Hub", status="delivered", note="Temp maintained. Delivered to cold storage."))
 
-    s2 = create_shipment(ShipmentIn(order_id=o2["id"], origin="Shenzhen", destination="Delhi Warehouse", carrier="DHL"))
-    add_checkpoint(s2["id"], CheckpointIn(location="Hong Kong Airport", status="in_transit"))
+    s2 = create_shipment(ShipmentIn(order_id=o2["id"], origin="Copenhagen, DK", destination="Boston Cold Hub", carrier="PharmaCold Transport"))
+    add_checkpoint(s2["id"], CheckpointIn(location="Copenhagen Depot", status="in_transit", note="Cold-chain verified (4.2°C)"))
 
     # Inventory adjustments
-    adjust_inventory(InventoryAdjust(product_id=pids[0], location="Mumbai Warehouse", qty_delta=500, reason="Shipment received"))
-    adjust_inventory(InventoryAdjust(product_id=pids[1], location="Delhi Warehouse",  qty_delta=150, reason="Partial delivery"))
+    adjust_inventory(InventoryAdjust(product_id=pids[0], location="Munich Logistics Hub", qty_delta=500, reason="Shipment received and stored"))
+    adjust_inventory(InventoryAdjust(product_id=pids[1], location="Boston Cold Hub",  qty_delta=120, reason="Initial partial receipt"))
 
     # Quality checks
-    create_qc(QCIn(shipment_id=s1["id"], product_id=pids[0], inspector="QA Team A", result="pass", notes="All 500kg verified"))
-    create_qc(QCIn(shipment_id=s2["id"], product_id=pids[1], inspector="QA Team B", result="fail", notes="3 PCBs defective"))
+    create_qc(QCIn(shipment_id=s1["id"], product_id=pids[0], inspector="FDA Inspector Davis", result="pass", notes="mRNA vial batch verified. Ultra-low temp records certified."))
+    create_qc(QCIn(shipment_id=s2["id"], product_id=pids[1], inspector="QA Lead Henderson", result="fail", notes="Temp deviation detected (rose to 14.5°C for 3 hours)."))
 
     return {"message": "Supply chain demo seeded", "products": len(_products),
             "suppliers": len(_suppliers), "orders": len(_orders),
             "shipments": len(_shipments), "blocks": len(_chain.chain)}
 
 
+@app.on_event("startup")
+def startup_event():
+    # If the network has no nodes, auto-seed the demo network first
+    if not _nodes:
+        # Seed default nodes (honest and malicious nodes)
+        for i in range(5):
+            node = _get_node(f"honest_node_{i}", "honest")
+            for _ in range(10):
+                node.update(honest=True)
+            run_ml_pipeline(node)
+        for i in range(2):
+            node = _get_node(f"malicious_node_{i}", "malicious")
+            for _ in range(5):
+                node.update(honest=False)
+            run_ml_pipeline(node)
+
+    # If there are no products, auto-seed the SCM supply chain
+    if not _products:
+        try:
+            seed_supply_chain()
+            print("PharmaShield SCM: Auto-seeded database successfully.")
+        except Exception as e:
+            print("PharmaShield SCM: Auto-seed error:", e)
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=5005, reload=True)

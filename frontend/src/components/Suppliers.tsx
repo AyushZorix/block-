@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Plus, Building2, ThumbsUp, ThumbsDown, Hash } from "lucide-react";
 import { api, type Supplier } from "../lib/api";
 
-interface Props { suppliers: Supplier[]; onRefresh: () => void }
+interface Props { suppliers: Supplier[]; onRefresh: () => void; role?: string | null }
 
 function RepBar({ score, status }: { score: number; status: string }) {
   const color = status === "active" ? "#22c55e" : status === "warned" ? "#f59e0b" : "#ef4444";
@@ -20,7 +20,7 @@ function RepBar({ score, status }: { score: number; status: string }) {
   );
 }
 
-export default function Suppliers({ suppliers, onRefresh }: Props) {
+export default function Suppliers({ suppliers, onRefresh, role }: Props) {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ name:"", location:"", contact:"" });
   const [busy, setBusy] = useState(false);
@@ -45,13 +45,15 @@ export default function Suppliers({ suppliers, onRefresh }: Props) {
       <motion.div initial={{ opacity:0, y:-4 }} animate={{ opacity:1, y:0 }} className="flex items-center justify-between">
         <div>
           <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-primary" /> Suppliers
+            <Building2 className="w-4 h-4 text-emerald-400" /> Suppliers & Node Tiers
           </h2>
           <p className="text-[11px] text-muted mt-0.5">{suppliers.length} registered suppliers</p>
         </div>
-        <motion.button whileTap={{ scale: 0.96 }} onClick={() => setShowForm(true)} className="btn btn-primary btn-sm">
-          <Plus className="w-3.5 h-3.5" /> Add Supplier
-        </motion.button>
+        {role === "admin" && (
+          <motion.button whileTap={{ scale: 0.96 }} onClick={() => setShowForm(true)} className="btn btn-primary btn-sm">
+            <Plus className="w-3.5 h-3.5" /> Add Supplier
+          </motion.button>
+        )}
       </motion.div>
 
       {/* Form */}
@@ -133,16 +135,18 @@ export default function Suppliers({ suppliers, onRefresh }: Props) {
                   <span className="hash-chip">
                     <Hash className="w-2.5 h-2.5" />{s.blockchain_tx?.slice(0,12)}…
                   </span>
-                  <div className="flex gap-1">
-                    <motion.button whileTap={{ scale:0.85 }} onClick={() => rate(s.id, "good")}
-                      className="btn-icon text-zinc-600 hover:text-success hover:bg-success/10 rounded-lg transition-colors">
-                      <ThumbsUp className="w-3.5 h-3.5" />
-                    </motion.button>
-                    <motion.button whileTap={{ scale:0.85 }} onClick={() => rate(s.id, "bad")}
-                      className="btn-icon text-zinc-600 hover:text-danger hover:bg-danger/10 rounded-lg transition-colors">
-                      <ThumbsDown className="w-3.5 h-3.5" />
-                    </motion.button>
-                  </div>
+                  {role === "admin" && (
+                    <div className="flex gap-1">
+                      <motion.button whileTap={{ scale:0.85 }} onClick={() => rate(s.id, "good")}
+                        className="btn-icon text-zinc-600 hover:text-success hover:bg-success/10 rounded-lg transition-colors">
+                        <ThumbsUp className="w-3.5 h-3.5" />
+                      </motion.button>
+                      <motion.button whileTap={{ scale:0.85 }} onClick={() => rate(s.id, "bad")}
+                        className="btn-icon text-zinc-600 hover:text-danger hover:bg-danger/10 rounded-lg transition-colors">
+                        <ThumbsDown className="w-3.5 h-3.5" />
+                      </motion.button>
+                    </div>
+                  )}
                 </div>
               </motion.div>
             );

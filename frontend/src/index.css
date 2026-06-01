@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+@import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -7,10 +7,48 @@
 
 html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 
+:root {
+  --background: oklch(0.09 0.02 40);
+  --foreground: oklch(0.98 0.01 90);
+  --card: oklch(0.12 0.02 40 / 0.8);
+  --card-foreground: oklch(0.98 0.01 90);
+  --popover: oklch(0.12 0.02 40 / 0.9);
+  --popover-foreground: oklch(0.98 0.01 90);
+  --primary: oklch(0.74 0.2 45);
+  --primary-foreground: oklch(0.12 0.02 40);
+  --secondary: oklch(0.65 0.2 25);
+  --secondary-foreground: oklch(0.98 0.01 90);
+  --muted: oklch(0.9 0.02 70 / 0.5);
+  --muted-foreground: oklch(0.7 0.02 70);
+  --accent: oklch(0.74 0.2 45);
+  --accent-foreground: oklch(0.12 0.02 40);
+  --destructive: oklch(0.6 0.25 15);
+  --destructive-foreground: oklch(0.98 0.01 90);
+  --border: oklch(0.98 0.01 90 / 0.15);
+  --input: oklch(0.98 0.01 90 / 0.12);
+  --ring: oklch(0.98 0.01 90 / 0.35);
+  --chart-1: oklch(0.74 0.2 45);
+  --chart-2: oklch(0.8 0.15 85);
+  --chart-3: oklch(0.7 0.2 140);
+  --chart-4: oklch(0.7 0.2 240);
+  --chart-5: oklch(0.6 0.25 300);
+  --radius: 0.75rem;
+  --sidebar: oklch(0.09 0.02 40 / 0.92);
+  --sidebar-foreground: oklch(0.98 0.01 90);
+  --sidebar-primary: oklch(0.74 0.2 45);
+  --sidebar-primary-foreground: oklch(0.12 0.02 40);
+  --sidebar-accent: oklch(0.74 0.2 45);
+  --sidebar-accent-foreground: oklch(0.12 0.02 40);
+  --sidebar-border: oklch(0.98 0.01 90 / 0.12);
+  --sidebar-ring: oklch(0.98 0.01 90 / 0.35);
+  --font-geist-sans: "Space Grotesk", "Inter", sans-serif;
+  --font-geist-mono: "JetBrains Mono", monospace;
+}
+
 body {
-  background-color: #0a0a0a;
-  color: #fafafa;
-  font-family: 'Inter', system-ui, sans-serif;
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-geist-sans);
   margin: 0;
   font-size: 14px;
   line-height: 1.5;
@@ -79,8 +117,8 @@ body {
            focus:ring-offset-bg disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-primary {
-    @apply btn bg-gradient-primary text-white hover:opacity-90 focus:ring-primary;
-    box-shadow: 0 0 20px rgba(99,102,241,0.25);
+    @apply btn bg-gradient-primary text-ink hover:opacity-90 focus:ring-primary;
+    box-shadow: 0 0 20px rgba(255,107,45,0.25);
   }
   .btn-ghost {
     @apply btn bg-transparent border border-border text-muted hover:text-white hover:border-border2 hover:bg-surface2;

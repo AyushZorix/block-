@@ -1,21 +1,36 @@
 const BASE = "/api";
 
 async function req<T>(path: string, opts?: RequestInit): Promise<T> {
+  const token = localStorage.getItem("cg_token");
   const res = await fetch(BASE + path, {
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
     ...opts,
   });
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
   return res.json();
 }
 
-const post = (path: string, body: object) =>
-  req(path, { method: "POST", body: JSON.stringify(body) });
-const put = (path: string, body: object) =>
-  req(path, { method: "PUT", body: JSON.stringify(body) });
-const del = (path: string) => req(path, { method: "DELETE" });
+const post = <T = any>(path: string, body: object) =>
+  req<T>(path, { method: "POST", body: JSON.stringify(body) });
+const put = <T = any>(path: string, body: object) =>
+  req<T>(path, { method: "PUT", body: JSON.stringify(body) });
+const del = <T = any>(path: string) => req<T>(path, { method: "DELETE" });
+
+export interface AuthResponse {
+  token: string;
+  role: string;
+  email: string;
+}
 
 export const api = {
+  // Auth
+  signup: (payload: { name: string; email: string; password: string; role?: string; admin_code?: string }) =>
+    post<AuthResponse>("/auth/signup", payload),
+  login: (payload: { email: string; password: string }) => post<AuthResponse>("/auth/login", payload),
+
   // Blockchain / nodes
   kpis:        ()                              => req<KPIs>("/kpis"),
   chain:       ()                              => req<Block[]>("/chain"),

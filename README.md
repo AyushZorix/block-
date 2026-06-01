@@ -6,10 +6,10 @@ Blockchain-secured supply chain management with malicious node detection, ensemb
 
 ```
 ChainGuardSCM/
-├── backend/              # FastAPI Python server (port 8000)
+├── backend/              # FastAPI Python server (port 5005)
 │   ├── main.py           # Blockchain + reputation + ML + SCM + REST API
 │   └── requirements.txt
-├── frontend/             # React + TypeScript + Tailwind + Framer Motion (port 5173)
+├── frontend/             # React + TypeScript + Tailwind + Framer Motion (port 5199)
 │   └── src/
 │       ├── App.tsx
 │       ├── lib/api.ts
@@ -35,8 +35,8 @@ ChainGuardSCM/
 cd backend
 pip install -r requirements.txt
 python main.py
-# → http://localhost:8000
-# → http://localhost:8000/docs  (Swagger UI)
+# → http://localhost:5005
+# → http://localhost:5005/docs  (Swagger UI)
 ```
 
 ### 2. Frontend
@@ -45,16 +45,16 @@ python main.py
 cd frontend
 npm install
 npm run dev
-# → http://localhost:5173
+# → http://localhost:5199
 ```
 
 ### 3. Seed demo data
 
-Once both servers are running, open http://localhost:5173, click **"Seed Demo Data"** in the sidebar, or hit the API directly:
+Once both servers are running, open http://localhost:5199, click **"Seed Demo Data"** in the sidebar, or hit the API directly:
 
 ```bash
-curl -X POST http://localhost:8000/api/seed        # blockchain nodes
-curl -X POST http://localhost:8000/api/scm-seed    # products, suppliers, orders, shipments
+curl -X POST http://localhost:5005/api/seed        # blockchain nodes
+curl -X POST http://localhost:5005/api/scm-seed    # products, suppliers, orders, shipments
 ```
 
 ## API Reference
